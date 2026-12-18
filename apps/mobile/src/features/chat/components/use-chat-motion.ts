@@ -13,7 +13,7 @@ import {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
-import { scheduleOnRN } from "react-native-worklets";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 import { perfMarks } from "@/features/screen-metrics/perf-marks";
 import { clearChartTooltips } from "@/shared/components/chart-view";
 import { useReducedMotion } from "@/shared/lib/motion";
@@ -39,6 +39,7 @@ const OPENING_FOLLOW_MS = 600;
 const LANDED_DISTANCE = 2;
 const LEAVE_END_DELAY_MS = 250;
 const AT_END_SLACK = 16;
+const INTERACTIVE_DISMISS_RETURN_SLACK = 160;
 const LANDING_FALLBACK_MS = 1000;
 const SEND_SETTLE_FALLBACK_MS = 1000;
 const ARRIVAL_MEASURE_FRAMES = 30;
@@ -60,7 +61,15 @@ export function useChatMotion(
   const keyboardHeight = useSharedValue(0);
   const keyboardProgress = useSharedValue(0);
   const keyboardDismissed = useSharedValue(false);
+  const keyboardShowSeq = useSharedValue(0);
+  const dragGen = useSharedValue(0);
+  const interactiveDismissGen = useSharedValue(0);
   const keyboardFreeze = useSharedValue(false);
+  const syncedShowSeq = useRef(0);
+  const drags = useRef(0);
+  const dragStart = useRef<{ generation: number; atEnd: boolean } | null>(null);
+  const interactiveDismissFrame = useRef<number | null>(null);
+  const interactiveDismissEndRef = useRef<(generation: number) => void>(() => undefined);
   const sendClosesKeyboard = useRef(false);
   const { scrollMessageToEnd } = useKeyboardScrollToEnd({ freeze: keyboardFreeze, listRef });
   const releaseSendFreeze = useCallback(() => {
@@ -68,14 +77,24 @@ export function useChatMotion(
     sendClosesKeyboard.current = false;
     keyboardFreeze.set(false);
   }, [keyboardFreeze]);
+  const recordShowSeq = useCallback((seq: number) => {
+    syncedShowSeq.current = seq;
+  }, []);
+  const finishInteractiveDismiss = useCallback((generation: number) => {
+    interactiveDismissEndRef.current(generation);
+  }, []);
   useKeyboardHandler(
     {
       onStart: (event) => {
         "worklet";
         if (event.height > 0) {
+          const nextSeq = keyboardShowSeq.get() + 1;
+          keyboardShowSeq.set(nextSeq);
+          interactiveDismissGen.set(0);
           cancelAnimation(keyboardHeight);
           cancelAnimation(keyboardProgress);
           keyboardDismissed.set(false);
+          scheduleOnRN(recordShowSeq, nextSeq);
           if (keyboardFreeze.get()) scheduleOnRN(releaseSendFreeze);
         } else {
           keyboardDismissed.set(true);
@@ -97,31 +116,56 @@ export function useChatMotion(
       onInteractive: (event) => {
         "worklet";
         if (keyboardDismissed.get()) return;
+        const currentDrag = dragGen.get();
+        if (currentDrag > 0) interactiveDismissGen.set(currentDrag);
         keyboardHeight.set(event.progress === 0 ? 0 : event.height);
         keyboardProgress.set(event.progress);
       },
       onEnd: (event) => {
         "worklet";
         if (event.height <= 0 || event.progress === 0) {
+          const dismissGen = interactiveDismissGen.get();
+          interactiveDismissGen.set(0);
           keyboardDismissed.set(true);
           keyboardHeight.set(0);
           keyboardProgress.set(0);
-        } else if (!keyboardDismissed.get()) {
+          if (dismissGen > 0) scheduleOnRN(finishInteractiveDismiss, dismissGen);
+        } else {
+          interactiveDismissGen.set(0);
+          cancelAnimation(keyboardHeight);
+          cancelAnimation(keyboardProgress);
+          keyboardDismissed.set(false);
           keyboardHeight.set(event.height);
           keyboardProgress.set(event.progress);
         }
       },
     },
-    [keyboardHeight, keyboardProgress, keyboardDismissed, keyboardFreeze, releaseSendFreeze],
+    [
+      keyboardHeight,
+      keyboardProgress,
+      keyboardDismissed,
+      keyboardShowSeq,
+      dragGen,
+      interactiveDismissGen,
+      keyboardFreeze,
+      recordShowSeq,
+      releaseSendFreeze,
+      finishInteractiveDismiss,
+    ],
   );
   useEffect(() => {
-    const subscription = Keyboard.addListener("keyboardDidHide", () => {
+    const resetIfCurrentShow = (expectedSeq: number) => {
+      "worklet";
+      if (keyboardShowSeq.get() !== expectedSeq) return;
       keyboardDismissed.set(true);
       keyboardHeight.set(0);
       keyboardProgress.set(0);
+    };
+    const subscription = Keyboard.addListener("keyboardDidHide", () => {
+      scheduleOnUI(resetIfCurrentShow, syncedShowSeq.current);
     });
     return () => subscription.remove();
-  }, [keyboardHeight, keyboardProgress, keyboardDismissed]);
+  }, [keyboardHeight, keyboardProgress, keyboardDismissed, keyboardShowSeq]);
   const composerStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -Math.max(0, keyboardHeight.get() - keyboardOffset) }],
   }));
@@ -301,11 +345,16 @@ export function useChatMotion(
   }, [requiredInputId, reducedMotion]);
   useEffect(
     () => () => {
+      drags.current += 1;
+      dragStart.current = null;
+      dragGen.set(0);
+      interactiveDismissGen.set(0);
       if (requiredInputFrame.current !== null) cancelAnimationFrame(requiredInputFrame.current);
       if (sendScrollFrame.current !== null) cancelAnimationFrame(sendScrollFrame.current);
       if (arrivalFrame.current !== null) cancelAnimationFrame(arrivalFrame.current);
+      if (interactiveDismissFrame.current !== null) cancelAnimationFrame(interactiveDismissFrame.current);
     },
-    [],
+    [dragGen, interactiveDismissGen],
   );
 
   const onViewportLayout = useCallback(
@@ -496,16 +545,74 @@ export function useChatMotion(
     },
     [keyboardHeight, keyboardOffset],
   );
-  const drags = useRef(0);
-  const onScrollBeginDrag = useCallback(() => {
-    clearChartTooltips();
-    drags.current += 1;
-    dragging.set(true);
-    setOpeningFollow(false);
-    leaveLatest();
-    reveal();
-    cancelSend();
-  }, [leaveLatest, reveal, cancelSend, dragging]);
+  const isLiveAtEnd = useCallback(
+    (scrollY: number) => {
+      if (!revealed.get()) return false;
+      const contentHeight = content.get();
+      const viewportHeight = viewport.get();
+      const obstruction =
+        composerHeight.get() + keyboardObstruction(keyboardDismissed.get(), keyboardHeight.get(), keyboardOffset);
+      return (
+        chatContentIsVisible(contentHeight, viewportHeight, scrollY, obstruction) ||
+        chatContentIsVisible(
+          contentHeight,
+          viewportHeight,
+          scrollY,
+          Math.max(endSpace.get(), obstruction),
+          AT_END_SLACK,
+        )
+      );
+    },
+    [revealed, content, viewport, composerHeight, keyboardDismissed, keyboardHeight, keyboardOffset, endSpace],
+  );
+  interactiveDismissEndRef.current = (generation: number) => {
+    if (generation <= 0 || generation !== drags.current) return;
+    if (interactiveDismissFrame.current !== null) cancelAnimationFrame(interactiveDismissFrame.current);
+    interactiveDismissFrame.current = requestAnimationFrame(() => {
+      interactiveDismissFrame.current = null;
+      if (generation !== drags.current) return;
+      const start = dragStart.current;
+      if (start?.generation === generation) dragStart.current = null;
+      const fromEnd = start?.generation === generation && start.atEnd;
+      if (!keyboardDismissed.get() && keyboardHeight.get() > keyboardOffset) return;
+      const scrollY = scrollOffset.get();
+      const composer = composerHeight.get();
+      const bottomClearance = Math.max(endSpace.get(), composer);
+      const distanceFromEnd = Math.max(0, content.get() - (scrollY + viewport.get() - bottomClearance));
+      if (fromEnd && distanceFromEnd <= composer + INTERACTIVE_DISMISS_RETURN_SLACK) {
+        followLatest.current = true;
+        setKeyboardLiftBehavior("whenAtEnd");
+        if (distanceFromEnd > AT_END_SLACK) {
+          void (listRef.current?.scrollToEnd({ animated: !reducedMotion }) ?? Promise.resolve()).then(() => {
+            if (generation !== drags.current) return;
+            followLatest.current = true;
+            setKeyboardLiftBehavior("whenAtEnd");
+          });
+        }
+        return;
+      }
+      followFrom(scrollY);
+    });
+  };
+  const onScrollBeginDrag = useCallback(
+    (event: { nativeEvent: Pick<NativeScrollEvent, "contentOffset"> }) => {
+      clearChartTooltips();
+      const generation = drags.current + 1;
+      drags.current = generation;
+      dragGen.set(generation);
+      if (interactiveDismissFrame.current !== null) {
+        cancelAnimationFrame(interactiveDismissFrame.current);
+        interactiveDismissFrame.current = null;
+      }
+      dragStart.current = { generation, atEnd: isLiveAtEnd(event.nativeEvent.contentOffset.y) };
+      dragging.set(true);
+      setOpeningFollow(false);
+      leaveLatest();
+      reveal();
+      cancelSend();
+    },
+    [leaveLatest, reveal, cancelSend, dragging, dragGen, isLiveAtEnd],
+  );
   const openAt = useCallback(
     async (index: number, unread = false): Promise<void> => {
       if (unread) followLatest.current = false;

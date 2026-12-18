@@ -47,9 +47,15 @@ export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, pla
   const [flushedId, setFlushedId] = useState<string>();
   const enabled = Boolean(playback?.enabled || (playback?.active && (unfinished || resumed)));
   const held = !enabled && Boolean(playback?.paused) && unfinished;
+  const limited = enabled || held;
   const [visible, setVisible] = useState(() =>
-    playback && (enabled || held) ? (playback.progress.get(playback.id) ?? 0) : plan.words.length,
+    playback && limited ? (playback.progress.get(playback.id) ?? 0) : plan.words.length,
   );
+  const [wasLimited, setWasLimited] = useState(limited);
+  if (wasLimited !== limited) {
+    setWasLimited(limited);
+    if (limited) setVisible(() => playback?.progress.get(playback.id) ?? plan.words.length);
+  }
   const callbacks = useRef(playback);
   const currentPlan = useRef(plan);
   useEffect(() => {
@@ -63,10 +69,8 @@ export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, pla
   const id = playback?.id;
   const progress = playback?.progress;
   useEffect(() => {
-    if (enabled || held) return;
-    setVisible(plan.words.length);
-    if (id && progress) progress.set(id, plan.words.length);
-  }, [enabled, held, id, progress, plan.words.length]);
+    if (!limited && id && progress) progress.set(id, plan.words.length);
+  }, [limited, id, progress, plan.words.length]);
   useEffect(() => {
     if (!enabled || !id || !progress) {
       return;
@@ -128,7 +132,7 @@ export function useReplyPlayback(plan: ReturnType<typeof createReplyReveal>, pla
     timer = setTimeout(tick, 32);
     return () => clearTimeout(timer);
   }, [enabled, id, progress]);
-  const shownWords = enabled || held ? visible : plan.words.length;
+  const shownWords = limited ? visible : plan.words.length;
   useEffect(() => {
     if (id) perfMarks.replyVisible(id, shownWords, plan.words.length);
   }, [id, shownWords, plan.words.length]);

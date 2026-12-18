@@ -1,7 +1,7 @@
 import { attachmentMimeTypeForName } from "@openbot/contracts/attachment-files";
 import type { AttachmentSummary } from "@openbot/contracts/ipc";
 import { matchingSourceKeys } from "@openbot/i18n/source";
-import { createContext, useCallback, useContext, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
 import { showWarningAlert } from "@/features/analytics/failure-reports";
 import { useRemoteChatContent } from "@/features/servers/model/use-remote-chat-content";
 import { useMobileWorkspaceActions } from "@/features/workspace/context/mobile-workspace-context";
@@ -140,29 +140,32 @@ export function useMessageFileOpener(serverId: string) {
     [downloadMessageFile, downloadAttachment, serverId, sourceText, t, remoteContent],
   );
 
-  const sheet = (
-    <AttachmentPreviewSheet
-      index={image ? 0 : null}
-      previews={
-        image
-          ? [
-              {
-                key: image.name,
-                name: image.name,
-                uri: image.uri,
-                type: attachmentTypeLabel(image.name, image.mimeType, t),
-                size: format.fileSize(image.size),
-              },
-            ]
-          : []
-      }
-      actions={
-        image
-          ? [{ label: t("mobile.chat.preview.share"), icon: Share, onPress: () => void shareLocalAttachment(image) }]
-          : []
-      }
-      onClose={() => setImage(null)}
-    />
+  const sheet = useMemo(
+    () => (
+      <AttachmentPreviewSheet
+        index={image ? 0 : null}
+        previews={
+          image
+            ? [
+                {
+                  key: image.name,
+                  name: image.name,
+                  uri: image.uri,
+                  type: attachmentTypeLabel(image.name, image.mimeType, t),
+                  size: format.fileSize(image.size),
+                },
+              ]
+            : []
+        }
+        actions={
+          image
+            ? [{ label: t("mobile.chat.preview.share"), icon: Share, onPress: () => void shareLocalAttachment(image) }]
+            : []
+        }
+        onClose={() => setImage(null)}
+      />
+    ),
+    [image, t, format],
   );
 
   return { open, sheet };

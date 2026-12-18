@@ -69,22 +69,25 @@ export interface ChatActivitySpec {
   online: boolean;
   animateAvatar: boolean;
   shimmer: boolean;
-  onPress?: () => void;
+  turnId: string | null;
 }
 
 export function ChatActivityRow({
   spec,
+  onOpenTurn,
   foreground,
   muted,
 }: {
   spec: ChatActivitySpec;
+  onOpenTurn: ((turnId: string) => void) | undefined;
   foreground: ColorValue;
   muted: ColorValue;
 }) {
   const { t } = useText();
   const reducedMotion = useReducedMotion();
   const [pressed, setPressed] = useState(false);
-  const { onPress } = spec;
+  const { turnId } = spec;
+  const onPress = onOpenTurn && turnId ? () => onOpenTurn(turnId) : undefined;
   return (
     <Animated.View entering={activityEntering} exiting={activityExiting}>
       <Pressable

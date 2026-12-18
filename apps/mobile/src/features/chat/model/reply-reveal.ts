@@ -51,7 +51,7 @@ function hasChildren(token: Token): token is Token & { tokens: Token[] } {
 function collectWords(entries: Token[], words: string[]): void {
   for (const token of entries) {
     if (isList(token)) {
-      for (const item of token.items) collectWords(item.tokens, words);
+      for (const item of token.items) for (const word of wordsOfBlock(item)) words.push(word);
     } else if (isTable(token)) {
       for (const cell of token.header) collectWords(cell.tokens, words);
       for (const row of token.rows) {

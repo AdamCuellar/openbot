@@ -1884,7 +1884,7 @@ function NoAnswerNotice({ text }: { text: string }) {
 
 const SCREEN_MOTION = new Set(["atLatest", "atBottom", "userScrolled"]);
 
-function sameValues<T extends Omit<ChatMessageListProps, "motion"> | ChatMotion>(
+function sameValues<T extends Omit<ChatMessageListProps, "motion"> | ChatMotion | ChatActivitySpec>(
   a: T,
   b: T,
   ignored?: ReadonlySet<string>,
@@ -1894,6 +1894,16 @@ function sameValues<T extends Omit<ChatMessageListProps, "motion"> | ChatMotion>
   return (
     after.length === before.size &&
     after.every(([key, value]) => ignored?.has(key) || (before.has(key) && Object.is(before.get(key), value)))
+  );
+}
+
+function sameActivitySpecs(previous: readonly ChatActivitySpec[], next: readonly ChatActivitySpec[]): boolean {
+  return (
+    previous.length === next.length &&
+    next.every((spec, index) => {
+      const before = previous[index];
+      return before !== undefined && sameValues(before, spec);
+    })
   );
 }
 
@@ -2654,7 +2664,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       mood: animateActivity ? agentActivityMood(activity) : "idle",
       online,
       animateAvatar: animateActivity,
-      onPress: onOpenTurn && turnId ? () => onOpenTurn(turnId) : undefined,
+      turnId,
       shimmer:
         animateActivity &&
         motion.historyVisible &&
@@ -2665,10 +2675,11 @@ export const ChatMessageList = memo(function ChatMessageList({
     };
   };
   const openTaggedTab = useTaggedTabOpener(target.serverId);
-  const activityRows = useActivityPresence(
+  const activitySpecs = useKeptValue(
     (activities?.length ? activities : [activity]).flatMap((entry) => activitySpec(entry) ?? []),
-    motion.sendSettling,
+    sameActivitySpecs,
   );
+  const activityRows = useActivityPresence(activitySpecs, motion.sendSettling);
   const activitySpace = useHeldActivitySpace(activityRows.length > 0, tailRow?.id ?? null);
 
   const historyVisible = motion.historyVisible;
@@ -2684,7 +2695,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   const olderPageFrom = useRef<string | number | null>(null);
   useEffect(() => {
     if (olderLoading) {
-      olderPageFrom.current ??= olderCursor;
+      if (olderPageFrom.current === null) olderPageFrom.current = olderCursor;
       return;
     }
     const from = olderPageFrom.current;
@@ -2872,6 +2883,7 @@ export const ChatMessageList = memo(function ChatMessageList({
           <ChatActivityRow
             key={spec.key}
             spec={spec}
+            onOpenTurn={onOpenTurn}
             foreground={foreground ?? themeForeground}
             muted={muted ?? themeMuted}
           />
@@ -2926,23 +2938,17 @@ export const ChatMessageList = memo(function ChatMessageList({
               <RoutineGroupsContext value={routineGroupsState}>
                 <KeptOpenContext value={replySession.keptOpen}>
                   <ArrivalEntrancesContext value={entrances}>
-                    <RowContext value={rowContext}>
-                      <ChatSwipeGestureContext value={swipeGesture ?? null}>
-                        <ChatTimeRevealContext value={timeReveal}>
-                          <ChatTimesMountedContext value={timesMounted}>
-                            <ListHeaderContext value={listHeader}>
-                              <ListFooterContext value={listFooter}>
-                                <RoutineOpenContext value={routineChat}>
-                                  <ChatEventActionsContext value={eventActions}>
-                                    <PreviewListContext value={listRef}>{list}</PreviewListContext>
-                                  </ChatEventActionsContext>
-                                </RoutineOpenContext>
-                              </ListFooterContext>
-                            </ListHeaderContext>
-                          </ChatTimesMountedContext>
-                        </ChatTimeRevealContext>
-                      </ChatSwipeGestureContext>
-                    </RowContext>
+                    <ChatSwipeGestureContext value={swipeGesture ?? null}>
+                      <ChatTimeRevealContext value={timeReveal}>
+                        <ChatTimesMountedContext value={timesMounted}>
+                          <RoutineOpenContext value={routineChat}>
+                            <ChatEventActionsContext value={eventActions}>
+                              <PreviewListContext value={listRef}>{list}</PreviewListContext>
+                            </ChatEventActionsContext>
+                          </RoutineOpenContext>
+                        </ChatTimesMountedContext>
+                      </ChatTimeRevealContext>
+                    </ChatSwipeGestureContext>
                   </ArrivalEntrancesContext>
                 </KeptOpenContext>
               </RoutineGroupsContext>
@@ -2954,11 +2960,18 @@ export const ChatMessageList = memo(function ChatMessageList({
     </Animated.View>
   );
   const pulled = pullGesture ? <GestureDetector gesture={pullGesture}>{body}</GestureDetector> : body;
-  return swipeGesture ? (
+  const swiped = swipeGesture ? (
     <GestureDetector gesture={swipeGesture}>
       <View style={{ flex: 1 }}>{pulled}</View>
     </GestureDetector>
   ) : (
     pulled
+  );
+  return (
+    <RowContext value={rowContext}>
+      <ListHeaderContext value={listHeader}>
+        <ListFooterContext value={listFooter}>{swiped}</ListFooterContext>
+      </ListHeaderContext>
+    </RowContext>
   );
 }, sameListProps);

@@ -1238,6 +1238,28 @@ function listBody(tokens: Token[], presentation: TextPresentation) {
   return <MarkdownBlocks tokens={tokens} inList presentation={presentation} />;
 }
 
+const MarkdownListItem = memo(function MarkdownListItem({
+  item,
+  marker,
+  listDirection,
+  presentation,
+}: {
+  item: Tokens.ListItem;
+  marker: string;
+  listDirection: TextDirection;
+  presentation: TextPresentation;
+}) {
+  const direction = textDirection(item.text, listDirection);
+  return (
+    <View className="flex-row items-start gap-2" style={{ direction }}>
+      <Text style={[CHAT_TEXT_STYLES[presentation.type], presentation.style, textDirectionStyle(direction, direction)]}>
+        {marker}
+      </Text>
+      <View className="min-w-0 shrink">{listBody(item.tokens, withDirection(presentation, direction))}</View>
+    </View>
+  );
+});
+
 const MarkdownBlock = memo(function MarkdownBlock({
   token,
   presentation,
@@ -1335,23 +1357,15 @@ const MarkdownBlock = memo(function MarkdownBlock({
     const listDirection = textDirection(token.raw, presentation.direction);
     return (
       <View className="gap-1.5">
-        {sourceEntries(token.items, (item) => item.raw).map(({ value: item, offset: itemOffset }, itemIndex) => {
-          const direction = textDirection(item.text, listDirection);
-          return (
-            <View key={itemOffset} className="flex-row items-start gap-2" style={{ direction }}>
-              <Text
-                style={[
-                  CHAT_TEXT_STYLES[presentation.type],
-                  presentation.style,
-                  textDirectionStyle(direction, direction),
-                ]}
-              >
-                {item.task ? (item.checked ? "☑" : "☐") : token.ordered ? `${Number(token.start) + itemIndex}.` : "•"}
-              </Text>
-              <View className="min-w-0 shrink">{listBody(item.tokens, withDirection(presentation, direction))}</View>
-            </View>
-          );
-        })}
+        {sourceEntries(token.items, (item) => item.raw).map(({ value: item, offset }, index) => (
+          <MarkdownListItem
+            key={offset}
+            item={item}
+            marker={item.task ? (item.checked ? "☑" : "☐") : token.ordered ? `${Number(token.start) + index}.` : "•"}
+            listDirection={listDirection}
+            presentation={presentation}
+          />
+        ))}
       </View>
     );
   }

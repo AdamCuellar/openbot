@@ -564,12 +564,13 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
     [queueEntries],
   );
   const listedWaitingAgentIds = useWaitingAgentIds();
+  const queuePending = attentionQueue.supported && attentionQueue.isPending && !attentionQueue.error;
   const queueShown =
     attentionQueue.supported &&
     !attentionQueue.isPending &&
     (attentionQueue.online || attentionQueue.data !== undefined);
-  const waitingAgentIds = queueShown ? NO_WAITING_AGENT_IDS : listedWaitingAgentIds;
-  const agentIdsOutOfList = queueShown ? queueAgentIds : listedWaitingAgentIds;
+  const waitingAgentIds = queueShown || queuePending ? NO_WAITING_AGENT_IDS : listedWaitingAgentIds;
+  const agentIdsOutOfList = queueShown ? queueAgentIds : waitingAgentIds;
   const unreadChatIds = useMemo(
     () =>
       chatOrder === "manual" || chatOrder === "recent"

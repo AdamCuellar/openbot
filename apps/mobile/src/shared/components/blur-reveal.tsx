@@ -34,7 +34,8 @@ export function BlurReveal<T>({
   const [retained, setRetained] = useState(value);
   const target = useRef<ViewInstance | null>(null);
   const reduceMotion = useReducedMotion();
-  const progress = useSharedValue(0);
+  const progress = useSharedValue(value !== null && enterDelay === 0 ? 1 : 0);
+  const mounted = useRef(false);
   const visible = value !== null;
 
   useEffect(() => {
@@ -42,6 +43,10 @@ export function BlurReveal<T>({
   }, [value]);
 
   useEffect(() => {
+    if (!mounted.current) {
+      mounted.current = true;
+      if (!visible || enterDelay === 0) return;
+    }
     let cancelled = false;
     const clearRetained = () => {
       if (!cancelled) setRetained(null);

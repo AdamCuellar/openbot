@@ -5,6 +5,7 @@ import {
   type RemoteTeamHost,
   remoteRecoveryMessage,
 } from "@openbot/team-client";
+import { shallow } from "zustand/shallow";
 import { serverAccent } from "./server-order";
 import type { MobileServer, MobileServerState } from "./workspace-types";
 
@@ -43,6 +44,29 @@ export function serverStatusLabel(
   if (server.state === "connecting" && !server.initialConnectionPending)
     return t("mobile.workspace.status.reconnecting");
   return t(LABELS[server.state]);
+}
+
+function apartFromRecovery(server: MobileServer) {
+  const { recoveryStatus: _status, connectionMessage: _message, connectionFailure: _failure, ...shown } = server;
+  const retrying = server.state === "connecting" && !server.initialConnectionPending;
+  return { ...shown, resuming: false, state: showsOnline(server) ? "online" : retrying ? "offline" : server.state };
+}
+
+export function sameServerApartFromRecovery(previous: MobileServer, next: MobileServer): boolean {
+  return previous === next || shallow(apartFromRecovery(previous), apartFromRecovery(next));
+}
+
+export function sameServersApartFromRecovery(
+  previous: readonly MobileServer[],
+  next: readonly MobileServer[],
+): boolean {
+  return (
+    previous.length === next.length &&
+    next.every((server, index) => {
+      const before = previous[index];
+      return before !== undefined && sameServerApartFromRecovery(before, server);
+    })
+  );
 }
 
 export function applyServerRecovery(

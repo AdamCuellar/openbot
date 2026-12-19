@@ -4,6 +4,7 @@ import { useThemeColor } from "heroui-native/hooks";
 import {
   createContext,
   type PropsWithChildren,
+  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -39,6 +40,7 @@ import {
   useMobileWorkspaceActions,
   useMobileWorkspaceSelector,
 } from "@/features/workspace/context/mobile-workspace-context";
+import { sameServersApartFromRecovery } from "@/features/workspace/model/server-status";
 import { haptics } from "@/shared/lib/haptics";
 import { useReducedMotion } from "@/shared/lib/motion";
 import { isAndroid } from "@/shared/lib/platform";
@@ -47,6 +49,7 @@ import { END_X } from "@/shared/lib/text-direction";
 
 interface AppDrawerContextValue {
   openDrawer: () => void;
+  prepareDrawer: () => () => void;
   closeDrawer: () => void;
   openingGesture: PanGesture;
   setOpeningBlocked: (blocked: boolean) => void;
@@ -71,7 +74,6 @@ export function AppDrawerShell({ children }: PropsWithChildren) {
   const { session } = useMobileSession();
   const { t } = useText();
   const activeServerId = useMobileWorkspaceSelector((current) => current.activeServer.id);
-  const servers = useMobileWorkspaceSelector((current) => current.servers);
   const localServerKind = useMobileWorkspaceSelector((current) => current.localServerKind);
   const { leaveServer, removeServer, deleteLocalServer, setServerHidden, reorderServers, selectServer } =
     useMobileWorkspaceActions();
@@ -89,6 +91,11 @@ export function AppDrawerShell({ children }: PropsWithChildren) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerSettled, setDrawerSettled] = useState(false);
   const [drawerPhase, setDrawerPhase] = useState<DrawerPhase>("closed");
+  const drawerHidden = !drawerOpen && drawerPhase === "closed";
+  const servers = useMobileWorkspaceSelector(
+    (current) => current.servers,
+    drawerHidden ? sameServersApartFromRecovery : undefined,
+  );
   const drawerShownOnUI = useSharedValue(false);
   const drawerProgress = useSharedValue(0);
   const dragStart = useSharedValue(0);
@@ -344,9 +351,36 @@ export function AppDrawerShell({ children }: PropsWithChildren) {
     [closeDrawer, drawerOpenOnUI, selectServer],
   );
 
+  const [drawerPrepared, setDrawerPrepared] = useState(false);
+  const prepareIdleRef = useRef<ReturnType<typeof requestIdleCallback> | null>(null);
+  const cancelPrepareDrawer = useCallback(() => {
+    if (prepareIdleRef.current === null) return;
+    cancelIdleCallback(prepareIdleRef.current);
+    prepareIdleRef.current = null;
+  }, []);
+  const prepareDrawer = useCallback(() => {
+    cancelPrepareDrawer();
+    const id = requestIdleCallback(() => {
+      if (prepareIdleRef.current === id) prepareIdleRef.current = null;
+      startTransition(() => setDrawerPrepared(true));
+    });
+    prepareIdleRef.current = id;
+    return () => {
+      if (prepareIdleRef.current === id) prepareIdleRef.current = null;
+      cancelIdleCallback(id);
+    };
+  }, [cancelPrepareDrawer]);
+  useEffect(() => {
+    if (!drawerHidden) {
+      cancelPrepareDrawer();
+      setDrawerPrepared(true);
+    }
+  }, [drawerHidden, cancelPrepareDrawer]);
+  useEffect(() => cancelPrepareDrawer, [cancelPrepareDrawer]);
+
   const contextValue = useMemo(
-    () => ({ closeDrawer, openDrawer, openingGesture, setOpeningBlocked }),
-    [closeDrawer, openDrawer, openingGesture],
+    () => ({ closeDrawer, openDrawer, openingGesture, prepareDrawer, setOpeningBlocked }),
+    [closeDrawer, openDrawer, openingGesture, prepareDrawer],
   );
   useEffect(() => drawerPerfProbe?.attach({ open: openDrawer, close: closeDrawer }), [openDrawer, closeDrawer]);
 
@@ -377,23 +411,25 @@ export function AppDrawerShell({ children }: PropsWithChildren) {
               importantForAccessibility={drawerOpen ? "auto" : "no-hide-descendants"}
               renderToHardwareTextureAndroid={isAndroid && drawerPhase === "moving"}
             >
-              <ServerDrawerContent
-                activeServerId={activeServerId}
-                muted={muted}
-                open={drawerSettled}
-                servers={servers}
-                session={session}
-                sideInset={drawerSideInset}
-                topInset={insets.top}
-                onNavigate={navigateAfterClosing}
-                onLeave={leaveServer}
-                onRemove={removeServer}
-                onDelete={deleteLocalServer}
-                onSetHidden={setServerHidden}
-                localServerKind={localServerKind}
-                onReorder={reorderServers}
-                onSelectServer={selectServerAndClose}
-              />
+              {drawerPrepared || !drawerHidden ? (
+                <ServerDrawerContent
+                  activeServerId={activeServerId}
+                  muted={muted}
+                  open={drawerSettled}
+                  servers={servers}
+                  session={session}
+                  sideInset={drawerSideInset}
+                  topInset={insets.top}
+                  onNavigate={navigateAfterClosing}
+                  onLeave={leaveServer}
+                  onRemove={removeServer}
+                  onDelete={deleteLocalServer}
+                  onSetHidden={setServerHidden}
+                  localServerKind={localServerKind}
+                  onReorder={reorderServers}
+                  onSelectServer={selectServerAndClose}
+                />
+              ) : null}
             </Animated.View>
 
             <GestureDetector gesture={openingGesture}>

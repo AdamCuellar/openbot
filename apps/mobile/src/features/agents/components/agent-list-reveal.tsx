@@ -1,6 +1,6 @@
 import { useNavigation } from "expo-router";
-import { type PropsWithChildren, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { StyleProp, ViewStyle } from "react-native";
+import { type PropsWithChildren, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type StyleProp, View, type ViewStyle } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
@@ -20,7 +20,10 @@ const ROW_RISE = 10;
 const MAX_DELAY = 300;
 const REDUCED_DURATION = 150;
 const SETTLE_GRACE = 1000;
+const ROWS_IN_FIRST_FRAME = 4;
 const EASE_OUT = Easing.bezierFn(0.23, 1, 0.32, 1);
+
+type WaitForRowTurn = (index: number, onTurn: () => void) => () => void;
 
 export interface AgentListRevealState {
   elapsed: SharedValue<number>;
@@ -29,6 +32,32 @@ export interface AgentListRevealState {
   finished: boolean;
   reducedMotion: boolean;
   onLayout: () => void;
+  waitForTurn: WaitForRowTurn;
+}
+
+function createRowTurns(): WaitForRowTurn {
+  const waiting = new Map<() => void, number>();
+  let frame: number | null = null;
+  const giveTurn = () => {
+    frame = null;
+    const [next] = [...waiting].sort(([, left], [, right]) => left - right);
+    if (!next) return;
+    const [onTurn] = next;
+    waiting.delete(onTurn);
+    onTurn();
+    if (waiting.size > 0) frame = requestAnimationFrame(giveTurn);
+  };
+  return (index, onTurn) => {
+    waiting.set(onTurn, index);
+    if (frame === null) frame = requestAnimationFrame(giveTurn);
+    return () => {
+      waiting.delete(onTurn);
+      if (waiting.size === 0 && frame !== null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      }
+    };
+  };
 }
 
 export function useAgentListReveal(ready: boolean, scope: string): AgentListRevealState {
@@ -39,6 +68,7 @@ export function useAgentListReveal(ready: boolean, scope: string): AgentListReve
   const finished = finishedScope === scope;
   const [laidOutScope, setLaidOutScope] = useState<string | null>(null);
   const onLayout = useCallback(() => setLaidOutScope(scope), [scope]);
+  const [waitForTurn] = useState(createRowTurns);
   const navigation = useNavigation();
   const settledScope = useRef<string | null>(null);
 
@@ -88,8 +118,8 @@ export function useAgentListReveal(ready: boolean, scope: string): AgentListReve
   }, [elapsed, elapsedScope, laidOutScope, navigation, ready, reducedMotion, scope]);
 
   return useMemo(
-    () => ({ elapsed, elapsedScope, scope, finished, reducedMotion, onLayout }),
-    [elapsed, elapsedScope, scope, finished, reducedMotion, onLayout],
+    () => ({ elapsed, elapsedScope, scope, finished, reducedMotion, onLayout, waitForTurn }),
+    [elapsed, elapsedScope, scope, finished, reducedMotion, onLayout, waitForTurn],
   );
 }
 
@@ -114,4 +144,25 @@ export function AgentListRowReveal({
     transform: [{ translateY: reducedMotion ? 0 : ROW_RISE * (1 - progress.get()) }],
   }));
   return <Animated.View style={finished || skip ? style : [style, contentStyle]}>{children}</Animated.View>;
+}
+
+export function AgentListRowTurn({
+  children,
+  index,
+  reveal,
+  height,
+  immediate = false,
+}: PropsWithChildren<{ index: number; reveal: AgentListRevealState; height: number; immediate?: boolean }>) {
+  const { finished, reducedMotion, waitForTurn } = reveal;
+  const eligible = immediate || index < ROWS_IN_FIRST_FRAME || finished || reducedMotion;
+  const [reached, setReached] = useState(eligible);
+  const ready = reached || eligible;
+  useEffect(() => {
+    if (ready) {
+      if (!reached) setReached(true);
+      return;
+    }
+    return waitForTurn(index, () => setReached(true));
+  }, [ready, reached, index, waitForTurn]);
+  return ready ? children : <View style={{ height }} />;
 }

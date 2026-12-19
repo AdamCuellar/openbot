@@ -33,6 +33,7 @@ import { CROWD_TOP } from "@/features/agents/components/agent-crowd";
 import {
   type AgentListRevealState,
   AgentListRowReveal,
+  AgentListRowTurn,
   useAgentListReveal,
 } from "@/features/agents/components/agent-list-reveal";
 import { AgentListRow } from "@/features/agents/components/agent-list-row";
@@ -119,7 +120,11 @@ import {
 import { canAddChatPin } from "@/features/workspace/model/agent-pins";
 import type { DropChange } from "@/features/workspace/model/chat-drag";
 import { sameAgentsApartFromMessage, sameAgentsApartFromPreview } from "@/features/workspace/model/directory-agents";
-import { showsOnline } from "@/features/workspace/model/server-status";
+import {
+  sameServerApartFromRecovery,
+  sameServersApartFromRecovery,
+  showsOnline,
+} from "@/features/workspace/model/server-status";
 import {
   MOBILE_CHAT_ORDERS,
   type MobileChatOrder,
@@ -259,20 +264,27 @@ const TransitioningChatRow = memo(function TransitioningChatRow({
         exiting={motion === "pin" ? chatRowSlideOut : undefined}
       >
         <AgentListRowReveal index={index} reveal={reveal} skip={motion === "unpin"}>
-          {agent ? (
-            <>
-              <AgentListRow agent={agent} leftInset={15} rightInset={24} />
-              {replies && serverId ? <AgentThreadReplies serverId={serverId} entries={replies} /> : null}
-            </>
-          ) : channel && serverId && channelAgents ? (
-            <ChannelListRow
-              channel={channel}
-              serverId={serverId}
-              agents={channelAgents}
-              leftInset={15}
-              rightInset={24}
-            />
-          ) : null}
+          <AgentListRowTurn
+            index={index}
+            reveal={reveal}
+            height={LIST_ROW_SIZE}
+            immediate={Boolean(agent && replies && replies.length > 0 && serverId)}
+          >
+            {agent ? (
+              <>
+                <AgentListRow agent={agent} leftInset={15} rightInset={24} />
+                {replies && serverId ? <AgentThreadReplies serverId={serverId} entries={replies} /> : null}
+              </>
+            ) : channel && serverId && channelAgents ? (
+              <ChannelListRow
+                channel={channel}
+                serverId={serverId}
+                agents={channelAgents}
+                leftInset={15}
+                rightInset={24}
+              />
+            ) : null}
+          </AgentListRowTurn>
         </AgentListRowReveal>
       </Animated.View>
     </CollapsingRow>
@@ -424,14 +436,14 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
   const pane = variant === "pane";
   const { t, sourceText } = useText();
   const { isLoaderPresent } = useAppLoadingOverlay();
-  const { openDrawer } = useAppDrawer();
+  const { openDrawer, prepareDrawer } = useAppDrawer();
   const workspace = useMobileWorkspaceReader();
   const chatOrder = useChatOrderPreference((state) => state.order);
   const sameListedAgents = chatOrder === "manual" ? sameAgentsApartFromMessage : sameAgentsApartFromPreview;
   const sidebarByServer = useMobileWorkspaceSelector((current) => current.sidebarByServer);
   const agents = useMobileWorkspaceSelector((current) => current.agents, sameListedAgents);
   const activeAgents = useMobileWorkspaceSelector((current) => current.activeAgents, sameListedAgents);
-  const activeServer = useMobileWorkspaceSelector((current) => current.activeServer);
+  const activeServer = useMobileWorkspaceSelector((current) => current.activeServer, sameServerApartFromRecovery);
   const hiddenAgents = useMobileWorkspaceSelector((current) => current.hiddenAgents, sameListedAgents);
   const markAllRead = useMobileWorkspaceSelector((current) => current.markAllRead);
   const applyThreadRead = useApplyThreadRead();
@@ -441,7 +453,7 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
   const hiddenChannelIds = useMobileWorkspaceSelector((current) => current.hiddenChannelIds);
   const serverDirectoryError = useMobileWorkspaceSelector((current) => current.serverDirectoryError);
   const serverDirectoryState = useMobileWorkspaceSelector((current) => current.serverDirectoryState);
-  const servers = useMobileWorkspaceSelector((current) => current.servers);
+  const servers = useMobileWorkspaceSelector((current) => current.servers, sameServersApartFromRecovery);
   const collapsedSectionIds = useMobileWorkspaceSelector((current) => current.collapsedSectionIds);
   const channels = useChannels(activeServer.id);
   const keptChannelAgents = useRef<ReadonlyMap<string, MobileAgent> | null>(null);
@@ -674,6 +686,9 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
     [finishGate],
   );
   const listReveal = useAgentListReveal(listReady, activeServer.id);
+  useEffect(() => {
+    if (listReveal.finished) return prepareDrawer();
+  }, [listReveal.finished, prepareDrawer]);
   const cardMotionOff = listReveal.reducedMotion;
   const layoutStage = useCallback(
     (height: number) => {
@@ -966,7 +981,7 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
   const headerLeading = (
     <View className={pane ? "min-w-0 flex-1 flex-row items-center gap-2" : "flex-row items-center gap-2"}>
       {openServersButton}
-      <ConnectionHeaderStatus server={hasSelectedServer ? activeServer : undefined} fill={pane} />
+      <ConnectionHeaderStatus serverId={activeServer.id} fill={pane} />
     </View>
   );
   const headerTrailing = (
@@ -1281,7 +1296,7 @@ export function ConnectedScreen({ variant = "screen" }: { variant?: "screen" | "
           <Stack.Toolbar placement="left">
             <Stack.Toolbar.Button icon="sidebar.leading" hidden={search.open} onPress={openDrawer} />
             <Stack.Toolbar.View hidesSharedBackground hidden={search.open}>
-              <ConnectionHeaderStatus server={hasSelectedServer ? activeServer : undefined} />
+              <ConnectionHeaderStatus serverId={activeServer.id} />
             </Stack.Toolbar.View>
           </Stack.Toolbar>
           <Stack.Toolbar placement="right">

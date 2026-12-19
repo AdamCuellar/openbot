@@ -110,8 +110,9 @@ function headerStatusWidth(windowWidth: number): number {
   return Math.max(STATUS_MIN_WIDTH, Math.min(STATUS_MAX_WIDTH, windowWidth - HEADER_CHROME_WIDTH));
 }
 
-export function ConnectionHeaderStatus({ server, fill = false }: { server: MobileServer | undefined; fill?: boolean }) {
+export function ConnectionHeaderStatus({ serverId, fill = false }: { serverId: string; fill?: boolean }) {
   const { width: windowWidth } = useWindowDimensions();
+  const server = useMobileWorkspaceSelector((current) => current.servers.find(({ id }) => id === serverId));
   return (
     <View
       className="justify-center"
